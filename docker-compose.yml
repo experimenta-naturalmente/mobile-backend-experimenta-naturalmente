@@ -1,0 +1,72 @@
+# Stack de produção: MinIO + API (Spring Boot) + Web.
+# Os serviços ficam expostos só em 127.0.0.1; a reverse proxy do host
+# (Nginx Proxy Manager / Traefik / Caddy que você já usa no VPS) publica
+# os subdomínios com TLS apontando para essas portas locais:
+#   api.experimentasaochico.com.br   -> 127.0.0.1:8080
+#   minio.experimentasaochico.com.br -> 127.0.0.1:9000   (S3 / imagens)
+#   console.minio (opcional)         -> 127.0.0.1:9001   (painel MinIO)
+#   experimentasaochico.com.br (web) -> 127.0.0.1:8082
+services:
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 $MINIO_ROOT_USER $MINIO_ROOT_PASSWORD; do sleep 2; done;
+      mc mb -p local/$MINIO_BUCKET || true;
+      mc anonymous set download local/$MINIO_BUCKET || true;
+      echo 'MinIO bucket pronto';
+      "
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: ${MINIO_BUCKET}
+
+  api:
+    image: ${IMAGE_API}
+    restart: unless-stopped
+    depends_on:
+      - minio
+    environment:
+      SERVER_PORT: "8080"
+      # As variáveis abaixo precisam bater com o que o código Spring Boot lê
+      # (application.properties / @Value / @ConfigurationProperties) quando os
+      # endpoints de Firestore e o upload para MinIO forem implementados.
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: ${MINIO_BUCKET}
+      MINIO_REGION: ${MINIO_REGION}
+      MINIO_PUBLIC_URL: ${MINIO_PUBLIC_URL}
+      FIREBASE_SERVICE_ACCOUNT: ${FIREBASE_SERVICE_ACCOUNT}
+      CORS_ORIGINS: ${CORS_ORIGINS}
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  web:
+    image: ${IMAGE_WEB}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8082:80"
+
+volumes:
+  minio-data:

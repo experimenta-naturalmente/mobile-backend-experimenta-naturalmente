@@ -1,0 +1,12 @@
+target/
+.git/
+.github/
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+.settings/
+.classpath
+.project
+HELP.md
